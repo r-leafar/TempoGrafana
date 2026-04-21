@@ -1,0 +1,78 @@
+services:           
+    app:
+        build:
+            context: ../WebApi/
+            dockerfile: Dockerfile
+        container_name: app
+        image: app:${TAG}
+        environment:
+            - ASPNETCORE_ENVIRONMENT=Development
+            - Logging__LogLevel__Default=Trace
+            - ASPNETCORE_HTTP_PORTS=8080
+            - OTEL_EXPORTER_OTLP_ENDPOINT=http://grafana-alloy:4317
+            - OTEL_EXPORTER_OTLP_PROTOCOL=grpc
+        ports:
+            - "8080:8080"
+        networks:
+            - app-network
+        depends_on:
+            - grafana-tempo
+            - grafana-loki
+
+    grafana-loki:
+            container_name: grafana-loki
+            image: grafana/loki:3.5.10
+            ports:
+            - "3100:3100" # HTTP (Grafana)
+            volumes:
+            - ./loki-config.yml:/etc/loki/local-config.yaml
+            command: -config.file=/etc/loki/local-config.yaml
+            networks:
+            - app-network
+
+    grafana-tempo:
+        container_name: grafana-tempo
+        image: grafana/tempo:2.10.3
+        user: "0"
+        command: [ "-config.file=/etc/tempo.yml" ]
+        ports:
+          - "3200:3200"
+        volumes:
+          - ./grafana/tempo/tempo.yml:/etc/tempo.yml
+          - ./grafana/tempo/data:/var/tempo # folder to persist traces 
+        networks:
+            - app-network
+
+    grafana-alloy:
+        container_name: grafana-alloy
+        image: grafana/alloy:v1.14.1
+        ports:
+        - 12345:12345 # HTTP (Alloy)
+        - 4317:4317 # grpc
+        volumes:
+            - ./grafana/alloy/minimalapi.alloy:/etc/alloy/config.alloy
+        command:  run --server.http.listen-addr=0.0.0.0:12345
+            --storage.path=/var/lib/alloy/data /etc/alloy/config.alloy
+        networks:
+            - app-network
+        depends_on:
+            - grafana-tempo
+          
+          
+    grafana-dashboard:
+        image: grafana/grafana:12.4.1
+        container_name: grafana-dashboard
+        # Monta o arquivo de provisioning para o Grafana ler no startup
+        volumes:
+          - ./grafana/provisioning/datasources:/etc/grafana/provisioning/datasources
+        ports:
+          - "3000:3000"
+        environment:
+          GF_AUTH_ANONYMOUS_ENABLED: "true"
+          GF_AUTH_ANONYMOUS_ORG_ROLE: "Admin"
+          GF_AUTH_DISABLE_LOGIN_FORM: "true"
+        networks:
+            - app-network
+networks:
+    app-network:
+        driver: bridge
